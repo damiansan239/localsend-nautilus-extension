@@ -1,86 +1,50 @@
-#!/usr/bin/env python3
 """
 Simple Nautilus extension to add "Send with LocalSend" menu item
 """
-import subprocess
-import os
-from gi.repository import Nautilus, GObject
+from subprocess import DEVNULL, STDOUT, Popen
 
-# Check Nautilus version compatibility
-if not (Nautilus._version.startswith("3.") or Nautilus._version.startswith("4.")):
-    raise ValueError('Namespace %s not available for versions %s' %
-                     ("Nautilus", "3 or 4"))
+import gi
 
-class LocalSendExtension(Nautilus.MenuProvider, GObject.GObject):
-    
-    def __init__(self):
-        pass
-    
-    def get_file_items(self, *args):
+gi.require_version("Gtk", "4.0")
+
+from gi.repository import GObject, Gtk, Nautilus  # type: ignore  # noqa
+
+alert = Gtk.AlertDialog(message="Error", detail="LocalSend not found. Please install LocalSend or check if it's in your PATH.")
+
+
+class LocalSendExtension(GObject.GObject, Nautilus.MenuProvider):
+    def get_file_items(self, files: list[Nautilus.FileInfo]) -> list[Nautilus.MenuItem]:
         """Called when files are selected"""
-        files = args[-1]
-        
+        paths = [path for file in files if (path := file.get_location().get_path()) is not None]
         # Show menu for one or more files
-        if len(files) < 1:
+        if not paths:
             return []
-        
-        # Check if all selected items have valid file paths
-        filepaths = []
-        for file in files:
-            filepath = file.get_location().get_path()
-            if filepath is None:
-                return []  # Skip if any file doesn't have a valid path
-            filepaths.append(filepath)
-        
+
         # Create menu item
-        if len(files) == 1:
-            label = "Send with LocalSend"
-        else:
-            label = f"Send {len(files)} files with LocalSend"
-        
-        menu_item = Nautilus.MenuItem(
-            name="LocalSend::send_files",
-            label=label
-        )
-        
+        label = "Send with LocalSend" if len(paths) == 1 else f"Send {len(paths)} files with LocalSend"
+        menu_item = Nautilus.MenuItem(name="LocalSend::send_files", label=label)
+
         # Connect the action
-        menu_item.connect("activate", self._send_with_localsend, filepaths)
-        
+        menu_item.connect("activate", self._send_with_localsend, paths)
         return [menu_item]
-    
-    def get_background_items(self, *args):
-        """Called when right-clicking on background - no menu items"""
-        return []
-    
-    def _send_with_localsend(self, menu_item, filepaths):
+
+    @staticmethod
+    def _send_with_localsend(_, paths: list[str]) -> None:
         """Send files using LocalSend"""
-        try:
-            # Try different possible LocalSend executable names
-            localsend_commands = [
-                "localsend_app",  # Common name for LocalSend
-                "localsend",      # Alternative name
-                "LocalSend",      # Capitalized version
-            ]
-            
-            # Find which LocalSend command is available
-            localsend_cmd = None
-            for cmd in localsend_commands:
-                try:
-                    subprocess.run(["which", cmd], capture_output=True, check=True)
-                    localsend_cmd = cmd
-                    break
-                except subprocess.CalledProcessError:
-                    continue
-            
-            if localsend_cmd is None:
-                print("LocalSend not found. Please install LocalSend or check if it's in your PATH.")
-                return
-            
-            # Build command with all file paths
-            command = [localsend_cmd] + filepaths
-            
-            # Launch LocalSend with the files
-            subprocess.Popen(command)
-            
-        except Exception as e:
-            print(f"Failed to send files with LocalSend: {e}")
+        # Try different possible LocalSend executable names
+        localsend_commands = [
+            "localsend_app",  # Common name for LocalSend
+            "localsend",      # Alternative name
+            "LocalSend"       # Capitalized version
+        ]
+        ret = None
+        for cmd in localsend_commands:
+            try:
+                ret = Popen([cmd, *paths], stdout=DEVNULL, stderr=STDOUT)
+                break
+            except FileNotFoundError:
+                continue
+            except Exception as e:
+                print(f"Failed to send files with LocalSend: {e}")
+        if ret is None:
+            alert.show()
